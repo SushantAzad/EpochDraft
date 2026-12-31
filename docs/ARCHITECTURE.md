@@ -11,14 +11,16 @@ CSV File / bundled sample
    Papa Parse + profileRows
           |
           v
- DatasetState  <---->  ProjectConfig (Zod schema)
-          |                    |
-          |                    +--> recommendations/rules.ts
-          |                    +--> model-registry/mlp.ts
-          |                    +--> codegen/python.ts
-          |                                      |
-          v                                      v
- Dataset / Preprocess / Model / Code / Export screens
+   DatasetRegistry <----> PipelineOperation[] <----> WorkspaceManifest (Zod schema)
+          |                         |
+          |                         +--> pipeline/analysis.ts
+          |                         +--> pipeline/operations.ts
+          |                         +--> pipeline/combine.ts
+          |                         +--> pipeline/generators.ts
+          v                         v
+ Data Workspace / Explorer / Cleaning / Features / Preprocess / Model / Code / Export
+                                      |
+                                      +--> model-registry + codegen/python.ts
                                               |
                                               v
                                   JSZip + browser download
@@ -27,12 +29,13 @@ CSV File / bundled sample
 ## Boundaries
 
 - `src/core/dataset`: parsing, limits, type inference, summaries, and target distributions.
+- `src/core/pipeline`: dataset registry contracts, statistical analysis, immutable transformation operations, dataset combination, workspace manifests, and stage exporters.
 - `src/core/configuration`: the serializable configuration contract and validation.
 - `src/core/recommendations`: deterministic, explainable heuristics; these are not model performance claims.
 - `src/core/model-registry`: model labels, activation mappings, and parameter estimates.
 - `src/core/codegen`: deterministic Python templates. Generated code is intentionally readable and does not use an LLM.
 - `src/core/export`: ZIP and individual file downloads.
-- `src/store`: ephemeral Zustand state. Raw rows are not persisted.
+- `src/store`: ephemeral Zustand state. Raw rows are not persisted; source datasets remain immutable while derived revisions are held in memory.
 - `src/components`: step screens, layout shell, and reusable controls.
 
 ## Privacy boundary

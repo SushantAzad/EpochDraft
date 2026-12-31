@@ -2,9 +2,10 @@ import { useMemo, useState } from 'react';
 import { ChevronDown, ChevronUp, CircleHelp, Cpu, Info, Plus, Sparkles, Trash2 } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { FormField, SwitchField } from '../ui/FormField';
-import { estimateParameterCount, activationLabels, optimizerLabels, schedulerLabels } from '../../core/model-registry/mlp';
+import { estimateParameterCount, activationLabels, optimizerLabels, schedulerLabels, modelFamilyDescriptions, modelFamilyLabels } from '../../core/model-registry/mlp';
 import { useProjectStore } from '../../store/useProjectStore';
 import { formatNumber } from '../../lib/utils';
+import type { ProjectConfig } from '../../types';
 
 const explanations: Record<string, { definition: string; technical: string; range: string; more: string }> = {
   learningRate: { definition: 'How large each optimizer update is.', technical: 'The scalar multiplied by the gradient before the optimizer applies its update rule.', range: '1e-4 to 3e-3', more: 'Higher values can learn faster but may overshoot; lower values are steadier but slower.' },
@@ -27,11 +28,12 @@ export function ModelStudioStep() {
 
   return <section className="step-page" aria-labelledby="model-title">
     <div className="step-intro">
-      <div><div className="eyebrow"><span className="eyebrow-rule" /> STEP 03 / MODEL STUDIO</div><h1 id="model-title">Shape the network.</h1><p>Configure the first fully implemented registry model: a PyTorch MLP with deterministic, exportable settings.</p></div>
+      <div><div className="eyebrow"><span className="eyebrow-rule" /> MODELING / STUDIO</div><h1 id="model-title">Choose the model family.</h1><p>Select an implemented classifier, then configure only the controls that belong to that estimator.</p></div>
       <span className="privacy-chip"><Cpu size={14} /> CPU-safe configuration</span>
     </div>
 
-    <div className="studio-grid">
+    <div className="panel model-family-panel"><div className="model-family-heading"><div><div className="section-kicker">MODEL REGISTRY / IMPLEMENTED</div><h2>{modelFamilyLabels[config.model.id]}</h2><p>{modelFamilyDescriptions[config.model.id]}</p></div><span className="config-badge">{config.model.id === 'mlp' ? 'PyTorch' : 'scikit-learn'}</span></div><label className="field"><span className="field-label">Model family</span><select className="select-input" value={config.model.id} onChange={(event) => updateModel({ id: event.target.value as typeof config.model.id })}>{Object.entries(modelFamilyLabels).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select><span className="field-help">Switching families preserves shared dataset and preprocessing settings.</span></label></div>
+    {config.model.id === 'mlp' ? <div className="studio-grid">
       <div className="studio-controls">
         <div className="panel config-panel">
           <div className="panel-header"><div><div className="section-kicker">MLP / ARCHITECTURE</div><h2>Hidden layers</h2></div><span className="config-badge">{config.model.hiddenLayers.length} layers</span></div>
@@ -88,12 +90,17 @@ export function ModelStudioStep() {
         <div className="panel architecture-panel"><div className="panel-header"><div><div className="section-kicker">LIVE / ARCHITECTURE MAP</div><h2>Network shape</h2></div><span className="estimated-chip">{formatNumber(parameterCount, 0)} estimated params</span></div><div className="architecture-canvas"><Node label="Input" detail={inputFeatures ? `${inputFeatures} features · estimated` : 'pending dataset'} tone="input" />{config.model.hiddenLayers.map((size, index) => <LayerNode key={`${index}-${size}`} index={index} size={size} activation={activationLabels[config.model.activation]} dropout={config.model.dropout} batchNorm={config.model.batchNorm} />)}<Node label="Output" detail={dataset.profile?.classDistribution.length === 2 ? '1 logit · BCEWithLogitsLoss' : `${outputClasses} logits · CrossEntropyLoss`} tone="output" /></div><div className="architecture-footnote"><Info size={14} /><span>Large layers are summarized. Parameter count is an estimate until one-hot width is fitted on the training split.</span></div></div>
         <div className="panel explanation-panel"><div className="panel-header"><div><div className="section-kicker">WHY THIS MATTERS</div><h2>{activeExplanation?.definition ?? 'Choose a parameter'}</h2></div><Sparkles size={16} className="accent-icon" /></div><p>{activeExplanation?.technical}</p><div className="explanation-grid"><span>Starting range</span><strong>{activeExplanation?.range}</strong><span>Tradeoff</span><strong>{activeExplanation?.more}</strong></div><p className="field-help">These are educational starting points, not guaranteed optimal values.</p></div>
       </div>
-    </div>
+    </div> : <ModelFamilyPanel config={config} updateModel={updateModel} />}
   </section>;
 }
 
 function ExplainField({ label, explainKey, selected, onSelect, children }: { label: string; explainKey: string; selected: string; onSelect: (key: string) => void; children: React.ReactNode }) {
   return <div className={`field explain-field ${selected === explainKey ? 'is-selected' : ''}`} onClick={() => onSelect(explainKey)}><span className="field-label">{label}<CircleHelp size={13} aria-hidden="true" /></span>{children}</div>;
+}
+
+function ModelFamilyPanel({ config, updateModel }: { config: ProjectConfig; updateModel: (patch: Partial<ProjectConfig['model']>) => void }) {
+  const isLogistic = config.model.id === 'logistic_regression';
+  return <div className="panel config-panel model-family-settings"><div className="panel-header"><div><div className="section-kicker">{isLogistic ? 'LOGISTIC REGRESSION' : 'RANDOM FOREST'}</div><h2>Estimator settings</h2></div><span className="config-badge">Ready to export</span></div><div className="config-grid">{isLogistic ? <><FormField label="Regularization C" help="Higher values reduce regularization."><input className="text-input mono" type="number" min={0.0001} step="0.1" value={config.model.regularizationC} onChange={(event) => updateModel({ regularizationC: Number(event.target.value) })} /></FormField><FormField label="Solver" help="Validated against scikit-learn compatibility."><select className="select-input" value={config.model.solver} onChange={(event) => updateModel({ solver: event.target.value as ProjectConfig['model']['solver'] })}><option value="lbfgs">lbfgs</option><option value="liblinear">liblinear</option><option value="newton-cg">newton-cg</option><option value="sag">sag</option><option value="saga">saga</option></select></FormField><FormField label="Maximum iterations" help="Optimizer iterations before convergence failure."><input className="text-input mono" type="number" min={10} value={config.model.maxIterations} onChange={(event) => updateModel({ maxIterations: Number(event.target.value) })} /></FormField><FormField label="Class weight" help="Balanced weights compensate for class frequency differences."><select className="select-input" value={config.model.classWeight} onChange={(event) => updateModel({ classWeight: event.target.value as ProjectConfig['model']['classWeight'] })}><option value="none">None</option><option value="balanced">Balanced</option></select></FormField></> : <><FormField label="Trees" help="Number of independently fitted decision trees."><input className="text-input mono" type="number" min={1} value={config.model.estimators} onChange={(event) => updateModel({ estimators: Number(event.target.value) })} /></FormField><FormField label="Maximum depth" help="Blank means unlimited depth."><input className="text-input mono" type="number" min={1} value={config.model.maxDepth ?? ''} onChange={(event) => updateModel({ maxDepth: event.target.value ? Number(event.target.value) : null })} /></FormField><FormField label="Split criterion" help="Impurity measure used by each tree."><select className="select-input" value={config.model.criterion} onChange={(event) => updateModel({ criterion: event.target.value as ProjectConfig['model']['criterion'] })}><option value="gini">Gini</option><option value="entropy">Entropy</option><option value="log_loss">Log loss</option></select></FormField><FormField label="Max features" help="Features considered at each split."><select className="select-input" value={config.model.maxFeatures} onChange={(event) => updateModel({ maxFeatures: event.target.value as ProjectConfig['model']['maxFeatures'] })}><option value="sqrt">Square root</option><option value="log2">Log2</option><option value="none">All features</option></select></FormField></>}</div><div className="note-callout"><Info size={15} /><span>{isLogistic ? 'Scaling is usually helpful for Logistic Regression.' : 'Scaling is usually unnecessary for tree ensembles; review any existing scaler choice deliberately.'}</span></div></div>;
 }
 
 function Node({ label, detail, tone }: { label: string; detail: string; tone: string }) { return <div className={`network-node network-${tone}`}><strong>{label}</strong><span>{detail}</span></div>; }

@@ -67,4 +67,18 @@ describe('Python project generation', () => {
     expect(notebook.cells.filter((cell) => cell.cell_type === 'code')).toHaveLength(3);
     expect(notebook.cells.map((cell) => cell.source.join('')).join('')).toContain('python train.py --data customer_churn.csv');
   });
+
+  it('generates model-specific sklearn projects without PyTorch dependencies', () => {
+    for (const model of ['logistic_regression', 'random_forest'] as const) {
+      const project = generatePythonProject({
+        ...defaultProjectConfig,
+        model: { ...defaultProjectConfig.model, id: model },
+      }, null);
+      expect(project.files['requirements.txt']).not.toContain('torch');
+      expect(project.files['src/model.py']).toContain(model === 'logistic_regression' ? 'LogisticRegression' : 'RandomForestClassifier');
+      expect(project.files['train.py']).toContain('save_training_artifacts');
+      expect(project.files['evaluate.py']).toContain('best_model.joblib');
+      expect(project.files['predict.py']).toContain('preprocessor.transform');
+    }
+  });
 });

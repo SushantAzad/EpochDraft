@@ -62,7 +62,7 @@ export interface DatasetState {
   error: string | null;
 }
 
-export type WorkspaceStep = 'dataset' | 'preprocessing' | 'model' | 'code' | 'export';
+export type WorkspaceStep = 'workspace' | 'explorer' | 'cleaning' | 'features' | 'dataset' | 'preprocessing' | 'model' | 'hyperparameters' | 'code' | 'export';
 
 export interface Recommendation {
   id: string;

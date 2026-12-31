@@ -74,6 +74,20 @@ describe('generated Python project', () => {
         }
       }
 
+      const modelFamilies = ['logistic_regression', 'random_forest'] as const;
+      for (const model of modelFamilies) {
+        process.stdout.write(`Python smoke: model/${model}\n`);
+        const config = { ...baseConfig, model: { ...baseConfig.model, id: model } };
+        writeProject(root, generatePythonProject(config, profile).files);
+        run(venvPython, ['-m', 'py_compile', 'train.py', 'evaluate.py', 'predict.py', 'src/preprocessing.py', 'src/model.py', 'src/training.py'], root);
+        run(venvPython, ['train.py', '--data', 'customer_churn_sample.csv'], root);
+        run(venvPython, ['evaluate.py', '--data', 'customer_churn_sample.csv'], root);
+        run(venvPython, ['predict.py', '--data', 'prediction_input.csv'], root);
+        const metrics = JSON.parse(readFileSync(join(root, 'artifacts', 'metrics.json'), 'utf8')) as { accuracy: number };
+        expect(Number.isFinite(metrics.accuracy)).toBe(true);
+        expect(readFileSync(join(root, 'predictions.csv'), 'utf8')).toContain('prediction');
+      }
+
       const multiclassConfig = {
         ...baseConfig,
         dataset: { ...baseConfig.dataset, fileName: 'multiclass_sample.csv', headers: multiclassParsed.headers, targetColumn: 'label', task: 'multiclass_classification' as const },

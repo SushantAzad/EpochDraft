@@ -58,3 +58,26 @@ Known limits:
 - The app keeps the current dataset in memory and does not persist it across reloads.
 - Cloudflare Pages preview/deployment has not been run because deployment requires explicit user approval.
 - The application is not release-signed-off while the automated browser gate remains blocked and deployment approval is outstanding.
+
+## Milestone 3 — modular machine-learning workspace
+
+Status: in progress; Phase 1 foundation and local data/model stages implemented.
+
+- Added the versioned workspace manifest, dataset registry, dataset roles, immutable source revisions, operation records, undo/redo, cleaning, feature engineering, concatenation and joins.
+- Added independent Data Workspace, Data Explorer, Data Cleaning and Feature Engineering surfaces with local CSV, JSON, HTML and Python exports.
+- Added model-family registry and real generated Python projects for MLP, Logistic Regression and Random Forest while preserving the MLP optimizer/scheduler matrix.
+- Added workspace save/open metadata flow that intentionally asks users to re-select local datasets instead of persisting raw rows.
+
+Verification:
+
+- `npm run typecheck` passes.
+- `npm run lint` passes.
+- `npm test -- --run` passes: 3 files, 17 tests.
+- `npm run build` passes with known non-fatal Zod comment warnings and a chunk-size advisory.
+- `npm run verify:python` passes: 16 MLP optimizer/scheduler combinations, multiclass MLP, Logistic Regression, and Random Forest all executed in the isolated environment.
+- Impeccable source detection ran; the managed browser could not reach the local Vite preview, so no screenshot or E2E pass is claimed.
+
+Known limits:
+
+- Standalone notebook execution and full data-transformation parity are not yet implemented for this milestone.
+- Advanced cleaning, feature expression, join validation, Export Center artifact selection, browser E2E, worker performance, accessibility, and CI expansion remain outstanding.
