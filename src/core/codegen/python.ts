@@ -2,7 +2,41 @@ import type { ProjectConfig } from '../../types';
 import { activationPython } from '../model-registry/mlp';
 import type { DatasetProfile, GeneratedProject } from '../../types';
 
-function json(value: unknown) { return JSON.stringify(value, null, 2); }
+export type PythonLiteralValue = string | number | boolean | null | readonly PythonLiteralValue[] | { readonly [key: string]: PythonLiteralValue };
+
+function assertFiniteNumbers(value: unknown, path = 'value', seen = new WeakSet<object>()) {
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) throw new Error(`Unsupported non-finite numeric value at ${path}.`);
+    return;
+  }
+  if (!value || typeof value !== 'object') return;
+  if (seen.has(value)) throw new Error(`Circular configuration value at ${path}.`);
+  seen.add(value);
+  if (Array.isArray(value)) {
+    value.forEach((item, index) => assertFiniteNumbers(item, `${path}[${index}]`, seen));
+  } else {
+    Object.entries(value).forEach(([key, item]) => assertFiniteNumbers(item, `${path}.${key}`, seen));
+  }
+  seen.delete(value);
+}
+
+function json(value: unknown) {
+  assertFiniteNumbers(value);
+  const serialized = JSON.stringify(value, null, 2);
+  if (serialized === undefined) throw new Error('Unsupported undefined value in JSON configuration.');
+  return serialized;
+}
+
+export function toPythonLiteral(value: PythonLiteralValue, path = 'value'): string {
+  assertFiniteNumbers(value, path);
+  if (value === null) return 'None';
+  if (typeof value === 'boolean') return value ? 'True' : 'False';
+  if (typeof value === 'number') return String(value);
+  if (typeof value === 'string') return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map((item, index) => toPythonLiteral(item, `${path}[${index}]`)).join(', ')}]`;
+  return `{${Object.entries(value).map(([key, item]) => `${JSON.stringify(key)}: ${toPythonLiteral(item, `${path}.${key}`)}`).join(', ')}}`;
+}
+
 function safeName(value: string) { return value.replace(/[^a-zA-Z0-9._-]+/g, '_').replace(/^\.+/, 'dataset'); }
 function quote(value: string) { return JSON.stringify(value); }
 
@@ -21,12 +55,20 @@ function preprocessing(config: ProjectConfig) {
 }
 
 function model(config: ProjectConfig) {
-  const layers = config.model.hiddenLayers.map((size) => `        layers.append(nn.Linear(previous, ${size}))\n        ${config.model.batchNorm ? `layers.append(nn.BatchNorm1d(${size}))\n        ` : ''}layers.append(${activationPython(config.model.activation)})\n        ${config.model.dropout ? `layers.append(nn.Dropout(${config.model.dropout}))\n        ` : ''}previous = ${size}`).join('\n');
+  const layers = config.model.hiddenLayers.map((size, index) => {
+    const pythonSize = toPythonLiteral(size, `model.hiddenLayers[${index}]`);
+    const pythonDropout = toPythonLiteral(config.model.dropout, 'model.dropout');
+    return `        layers.append(nn.Linear(previous, ${pythonSize}))\n        ${config.model.batchNorm ? `layers.append(nn.BatchNorm1d(${pythonSize}))\n        ` : ''}layers.append(${activationPython(config.model.activation)})\n        ${config.model.dropout ? `layers.append(nn.Dropout(${pythonDropout}))\n        ` : ''}previous = ${pythonSize}`;
+  }).join('\n');
   return `from __future__ import annotations\n\nimport torch\nfrom torch import nn\n\nclass MLP(nn.Module):\n    def __init__(self, input_features: int, output_classes: int):\n        super().__init__()\n        layers: list[nn.Module] = []\n        previous = input_features\n${layers}\n        layers.append(nn.Linear(previous, 1 if output_classes == 2 else output_classes))\n        self.network = nn.Sequential(*layers)\n\n    def forward(self, features: torch.Tensor) -> torch.Tensor:\n        return self.network(features)\n`;
 }
 
 function preprocessingHardened(config: ProjectConfig) {
-  const numericConstant = Number(config.preprocessing.constantValue);
+  const numericConstantText = config.preprocessing.constantValue.trim();
+  if (/^[+-]?(?:nan|infinity)$/i.test(numericConstantText)) {
+    throw new Error('Unsupported non-finite numeric preprocessing.constantValue.');
+  }
+  const numericConstant = Number(numericConstantText);
   const numericConstantValue = Number.isFinite(numericConstant) ? numericConstant : 0;
   return `from __future__ import annotations
 
@@ -40,13 +82,13 @@ from sklearn.model_selection import train_test_split
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import MinMaxScaler, OneHotEncoder, RobustScaler, StandardScaler
 
-NUMERIC_IMPUTATION = ${quote(config.preprocessing.numericalImputation)}
-CATEGORICAL_IMPUTATION = ${quote(config.preprocessing.categoricalImputation)}
-NUMERIC_CONSTANT_VALUE = ${numericConstantValue}
-CATEGORICAL_CONSTANT_VALUE = ${quote(config.preprocessing.constantValue)}
-SCALER = ${quote(config.preprocessing.scaler)}
-DUPLICATE_HANDLING = ${quote(config.preprocessing.duplicateHandling)}
-FEATURE_TYPE_OVERRIDES = ${json(config.dataset.featureTypeOverrides)}
+NUMERIC_IMPUTATION = ${toPythonLiteral(config.preprocessing.numericalImputation, 'preprocessing.numericalImputation')}
+CATEGORICAL_IMPUTATION = ${toPythonLiteral(config.preprocessing.categoricalImputation, 'preprocessing.categoricalImputation')}
+NUMERIC_CONSTANT_VALUE = ${toPythonLiteral(numericConstantValue, 'preprocessing.numericConstantValue')}
+CATEGORICAL_CONSTANT_VALUE = ${toPythonLiteral(config.preprocessing.constantValue, 'preprocessing.constantValue')}
+SCALER = ${toPythonLiteral(config.preprocessing.scaler, 'preprocessing.scaler')}
+DUPLICATE_HANDLING = ${toPythonLiteral(config.preprocessing.duplicateHandling, 'preprocessing.duplicateHandling')}
+FEATURE_TYPE_OVERRIDES = ${toPythonLiteral(config.dataset.featureTypeOverrides, 'dataset.featureTypeOverrides')}
 
 @dataclass
 class SplitData:
@@ -151,11 +193,11 @@ def split_and_fit(df: pd.DataFrame, target_column: str, excluded_columns: list[s
 
 function trainingHardened(config: ProjectConfig) {
   const optimizer = config.optimizer.name === 'adam' || config.optimizer.name === 'adamw'
-    ? `optimizer = torch.optim.${config.optimizer.name === 'adamw' ? 'AdamW' : 'Adam'}(model.parameters(), lr=${config.optimizer.learningRate}, betas=(${config.optimizer.beta1}, ${config.optimizer.beta2}), eps=${config.optimizer.epsilon}, weight_decay=${config.optimizer.weightDecay})`
+    ? `optimizer = torch.optim.${config.optimizer.name === 'adamw' ? 'AdamW' : 'Adam'}(model.parameters(), lr=${toPythonLiteral(config.optimizer.learningRate, 'optimizer.learningRate')}, betas=(${toPythonLiteral(config.optimizer.beta1, 'optimizer.beta1')}, ${toPythonLiteral(config.optimizer.beta2, 'optimizer.beta2')}), eps=${toPythonLiteral(config.optimizer.epsilon, 'optimizer.epsilon')}, weight_decay=${toPythonLiteral(config.optimizer.weightDecay, 'optimizer.weightDecay')})`
     : config.optimizer.name === 'sgd'
-      ? `optimizer = torch.optim.SGD(model.parameters(), lr=${config.optimizer.learningRate}, momentum=${config.optimizer.momentum}, weight_decay=${config.optimizer.weightDecay}, nesterov=${String(config.optimizer.nesterov)})`
-      : `optimizer = torch.optim.RMSprop(model.parameters(), lr=${config.optimizer.learningRate}, alpha=${config.optimizer.alpha}, momentum=${config.optimizer.momentum}, eps=${config.optimizer.epsilon}, weight_decay=${config.optimizer.weightDecay})`;
-  const scheduler = config.scheduler.name === 'step_lr' ? `scheduler = torch.optim.lr_scheduler.StepLR(optimizer, step_size=${config.scheduler.stepSize}, gamma=${config.scheduler.gamma})` : config.scheduler.name === 'cosine_annealing' ? `scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=${config.scheduler.tMax})` : config.scheduler.name === 'reduce_on_plateau' ? `scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode="min", factor=${config.scheduler.factor}, patience=${config.scheduler.patience})` : 'scheduler = None';
+      ? `optimizer = torch.optim.SGD(model.parameters(), lr=${toPythonLiteral(config.optimizer.learningRate, 'optimizer.learningRate')}, momentum=${toPythonLiteral(config.optimizer.momentum, 'optimizer.momentum')}, weight_decay=${toPythonLiteral(config.optimizer.weightDecay, 'optimizer.weightDecay')}, nesterov=${toPythonLiteral(config.optimizer.nesterov, 'optimizer.nesterov')})`
+      : `optimizer = torch.optim.RMSprop(model.parameters(), lr=${toPythonLiteral(config.optimizer.learningRate, 'optimizer.learningRate')}, alpha=${toPythonLiteral(config.optimizer.alpha, 'optimizer.alpha')}, momentum=${toPythonLiteral(config.optimizer.momentum, 'optimizer.momentum')}, eps=${toPythonLiteral(config.optimizer.epsilon, 'optimizer.epsilon')}, weight_decay=${toPythonLiteral(config.optimizer.weightDecay, 'optimizer.weightDecay')})`;
+  const scheduler = config.scheduler.name === 'step_lr' ? `scheduler = torch.optim.lr_scheduler.StepLR(optimizer, step_size=${toPythonLiteral(config.scheduler.stepSize, 'scheduler.stepSize')}, gamma=${toPythonLiteral(config.scheduler.gamma, 'scheduler.gamma')})` : config.scheduler.name === 'cosine_annealing' ? `scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=${toPythonLiteral(config.scheduler.tMax, 'scheduler.tMax')})` : config.scheduler.name === 'reduce_on_plateau' ? `scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode="min", factor=${toPythonLiteral(config.scheduler.factor, 'scheduler.factor')}, patience=${toPythonLiteral(config.scheduler.patience, 'scheduler.patience')})` : 'scheduler = None';
   return `from __future__ import annotations
 
 import copy
@@ -231,16 +273,16 @@ def train_model(split_data, output_classes: int, config: dict, device: str = "cp
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 function training(config: ProjectConfig) {
   const optimizer = config.optimizer.name === 'adam' || config.optimizer.name === 'adamw'
-    ? `optimizer = torch.optim.${config.optimizer.name === 'adamw' ? 'AdamW' : 'Adam'}(model.parameters(), lr=${config.optimizer.learningRate}, betas=(${config.optimizer.beta1}, ${config.optimizer.beta2}), eps=${config.optimizer.epsilon}, weight_decay=${config.optimizer.weightDecay})`
+    ? `optimizer = torch.optim.${config.optimizer.name === 'adamw' ? 'AdamW' : 'Adam'}(model.parameters(), lr=${toPythonLiteral(config.optimizer.learningRate, 'optimizer.learningRate')}, betas=(${toPythonLiteral(config.optimizer.beta1, 'optimizer.beta1')}, ${toPythonLiteral(config.optimizer.beta2, 'optimizer.beta2')}), eps=${toPythonLiteral(config.optimizer.epsilon, 'optimizer.epsilon')}, weight_decay=${toPythonLiteral(config.optimizer.weightDecay, 'optimizer.weightDecay')})`
     : config.optimizer.name === 'sgd'
-      ? `optimizer = torch.optim.SGD(model.parameters(), lr=${config.optimizer.learningRate}, momentum=${config.optimizer.momentum}, weight_decay=${config.optimizer.weightDecay}, nesterov=${String(config.optimizer.nesterov)})`
-      : `optimizer = torch.optim.RMSprop(model.parameters(), lr=${config.optimizer.learningRate}, alpha=${config.optimizer.alpha}, momentum=${config.optimizer.momentum}, eps=${config.optimizer.epsilon}, weight_decay=${config.optimizer.weightDecay})`;
-  const scheduler = config.scheduler.name === 'step_lr' ? `scheduler = torch.optim.lr_scheduler.StepLR(optimizer, step_size=${config.scheduler.stepSize}, gamma=${config.scheduler.gamma})` : config.scheduler.name === 'cosine_annealing' ? `scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=${config.scheduler.tMax})` : config.scheduler.name === 'reduce_on_plateau' ? `scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode="min", factor=${config.scheduler.factor}, patience=${config.scheduler.patience})` : 'scheduler = None';
+      ? `optimizer = torch.optim.SGD(model.parameters(), lr=${toPythonLiteral(config.optimizer.learningRate, 'optimizer.learningRate')}, momentum=${toPythonLiteral(config.optimizer.momentum, 'optimizer.momentum')}, weight_decay=${toPythonLiteral(config.optimizer.weightDecay, 'optimizer.weightDecay')}, nesterov=${toPythonLiteral(config.optimizer.nesterov, 'optimizer.nesterov')})`
+      : `optimizer = torch.optim.RMSprop(model.parameters(), lr=${toPythonLiteral(config.optimizer.learningRate, 'optimizer.learningRate')}, alpha=${toPythonLiteral(config.optimizer.alpha, 'optimizer.alpha')}, momentum=${toPythonLiteral(config.optimizer.momentum, 'optimizer.momentum')}, eps=${toPythonLiteral(config.optimizer.epsilon, 'optimizer.epsilon')}, weight_decay=${toPythonLiteral(config.optimizer.weightDecay, 'optimizer.weightDecay')})`;
+  const scheduler = config.scheduler.name === 'step_lr' ? `scheduler = torch.optim.lr_scheduler.StepLR(optimizer, step_size=${toPythonLiteral(config.scheduler.stepSize, 'scheduler.stepSize')}, gamma=${toPythonLiteral(config.scheduler.gamma, 'scheduler.gamma')})` : config.scheduler.name === 'cosine_annealing' ? `scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=${toPythonLiteral(config.scheduler.tMax, 'scheduler.tMax')})` : config.scheduler.name === 'reduce_on_plateau' ? `scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode="min", factor=${toPythonLiteral(config.scheduler.factor, 'scheduler.factor')}, patience=${toPythonLiteral(config.scheduler.patience, 'scheduler.patience')})` : 'scheduler = None';
   return `from __future__ import annotations\n\nimport copy\nfrom pathlib import Path\n\nimport numpy as np\nimport torch\nfrom torch import nn\nfrom torch.utils.data import DataLoader, TensorDataset\n\nfrom src.model import MLP\n\ndef train_model(split_data, output_classes: int, config: dict, device: str = "cpu"):\n    device = torch.device(device)\n    x_train = torch.tensor(split_data.train_x, dtype=torch.float32)\n    x_validation = torch.tensor(split_data.validation_x, dtype=torch.float32)\n    label_values = sorted(set(split_data.train_y.tolist()) | set(split_data.validation_y.tolist()) | set(split_data.test_y.tolist()))\n    labels = {value: index for index, value in enumerate(label_values)}\n    y_train = torch.tensor([labels[value] for value in split_data.train_y], dtype=torch.long)\n    y_validation = torch.tensor([labels[value] for value in split_data.validation_y], dtype=torch.long)\n    train_loader = DataLoader(TensorDataset(x_train, y_train), batch_size=config["training"]["batchSize"], shuffle=True)\n    model = MLP(x_train.shape[1], output_classes).to(device)\n    criterion = nn.BCEWithLogitsLoss() if output_classes == 2 else nn.CrossEntropyLoss()\n    ${optimizer}\n    ${scheduler}\n    best_state = None\n    best_loss = float("inf")\n    patience_count = 0\n    history = []\n    for epoch in range(config["training"]["epochs"]):\n        model.train()\n        losses = []\n        for features, targets in train_loader:\n            features, targets = features.to(device), targets.to(device)\n            optimizer.zero_grad(set_to_none=True)\n            logits = model(features).squeeze(-1) if output_classes == 2 else model(features)\n            loss = criterion(logits, targets.float() if output_classes == 2 else targets)\n            loss.backward()\n            if config["training"]["gradientClipping"]:\n                torch.nn.utils.clip_grad_norm_(model.parameters(), config["training"]["gradientClipValue"])\n            optimizer.step()\n            losses.append(float(loss.detach().cpu()))\n        model.eval()\n        with torch.no_grad():\n            validation_logits = model(x_validation.to(device)).squeeze(-1) if output_classes == 2 else model(x_validation.to(device))\n            validation_loss = float(criterion(validation_logits, y_validation.to(device).float() if output_classes == 2 else y_validation.to(device)).cpu())\n        if scheduler is not None:\n            scheduler.step(validation_loss) if config["scheduler"]["name"] == "reduce_on_plateau" else scheduler.step()\n        history.append({"epoch": epoch + 1, "train_loss": float(np.mean(losses)), "validation_loss": validation_loss})\n        if validation_loss < best_loss - config["training"]["minimumImprovement"]:\n            best_loss = validation_loss\n            best_state = copy.deepcopy(model.state_dict())\n            patience_count = 0\n        else:\n            patience_count += 1\n        if config["training"]["earlyStopping"] and patience_count >= config["training"]["earlyStoppingPatience"]:\n            break\n    if best_state is not None:\n        model.load_state_dict(best_state)\n    return model, labels, history\n`;
 }
 
 function trainScript(config: ProjectConfig) {
-  return `from __future__ import annotations\n\nimport argparse\nimport json\nfrom pathlib import Path\n\nimport joblib\nimport pandas as pd\nimport torch\n\nfrom src.preprocessing import split_and_fit\nfrom src.training import train_model\n\ndef main():\n    parser = argparse.ArgumentParser()\n    parser.add_argument("--data", required=True)\n    parser.add_argument("--device", default=${quote(config.training.device)})\n    args = parser.parse_args()\n    df = pd.read_csv(args.data)\n    config = json.loads(Path("config.json").read_text())\n    dataset = config["dataset"]\n    split = config["split"]\n    split_data = split_and_fit(df, dataset["targetColumn"], dataset["excludedColumns"], split["randomSeed"], split["stratify"], split["train"], split["validation"], split["test"])\n    classes = sorted(set(df[dataset["targetColumn"]].astype(str)))\n    device = "cuda" if args.device == "auto" and torch.cuda.is_available() else ("cpu" if args.device == "auto" else args.device)\n    if device == "cuda" and not torch.cuda.is_available():\n        raise RuntimeError("CUDA was requested but is not available. Use --device cpu or auto.")\n    model, labels, history = train_model(split_data, len(classes), config, device)\n    artifacts = Path("artifacts")\n    artifacts.mkdir(exist_ok=True)\n    torch.save({"state_dict": model.state_dict(), "input_features": split_data.train_x.shape[1], "classes": classes}, artifacts / "best_model.pt")\n    joblib.dump(split_data.preprocessor, artifacts / "preprocessor.joblib")\n    (artifacts / "label_mapping.json").write_text(json.dumps(labels, indent=2))\n    (artifacts / "training_history.json").write_text(json.dumps(history, indent=2))\n    (artifacts / "feature_names.json").write_text(json.dumps(split_data.feature_names, indent=2))\n    print(json.dumps({"status": "trained", "device": device, "epochs": len(history), "best_validation_loss": min(item["validation_loss"] for item in history)}, indent=2))\n\nif __name__ == "__main__":\n    main()\n`;
+  return `from __future__ import annotations\n\nimport argparse\nimport json\nfrom pathlib import Path\n\nimport joblib\nimport pandas as pd\nimport torch\n\nfrom src.preprocessing import split_and_fit\nfrom src.training import train_model\n\ndef main():\n    parser = argparse.ArgumentParser()\n    parser.add_argument("--data", required=True)\n    parser.add_argument("--device", default=${quote(config.training.device)})\n    args = parser.parse_args()\n    df = pd.read_csv(args.data)\n    config = json.load(open("config.json", encoding="utf-8"))\n    dataset = config["dataset"]\n    split = config["split"]\n    split_data = split_and_fit(df, dataset["targetColumn"], dataset["excludedColumns"], split["randomSeed"], split["stratify"], split["train"], split["validation"], split["test"])\n    classes = sorted(set(df[dataset["targetColumn"]].astype(str)))\n    device = "cuda" if args.device == "auto" and torch.cuda.is_available() else ("cpu" if args.device == "auto" else args.device)\n    if device == "cuda" and not torch.cuda.is_available():\n        raise RuntimeError("CUDA was requested but is not available. Use --device cpu or auto.")\n    model, labels, history = train_model(split_data, len(classes), config, device)\n    artifacts = Path("artifacts")\n    artifacts.mkdir(exist_ok=True)\n    torch.save({"state_dict": model.state_dict(), "input_features": split_data.train_x.shape[1], "classes": classes}, artifacts / "best_model.pt")\n    joblib.dump(split_data.preprocessor, artifacts / "preprocessor.joblib")\n    (artifacts / "label_mapping.json").write_text(json.dumps(labels, indent=2))\n    (artifacts / "training_history.json").write_text(json.dumps(history, indent=2))\n    (artifacts / "feature_names.json").write_text(json.dumps(split_data.feature_names, indent=2))\n    print(json.dumps({"status": "trained", "device": device, "epochs": len(history), "best_validation_loss": min(item["validation_loss"] for item in history)}, indent=2))\n\nif __name__ == "__main__":\n    main()\n`;
 }
 
 // Retained as a named compatibility template for callers that imported this generator before the evaluation path was completed.
@@ -251,7 +293,7 @@ function evaluateScript() {
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 function predictScript() {
-  return `from __future__ import annotations\n\nimport argparse\nimport json\nfrom pathlib import Path\n\nimport joblib\n+import pandas as pd\nimport torch\n\nfrom src.model import MLP\n\ndef main():\n    parser = argparse.ArgumentParser()\n    parser.add_argument("--data", required=True)\n    args = parser.parse_args()\n    config = json.loads(Path("config.json").read_text())\n    payload = torch.load("artifacts/best_model.pt", map_location="cpu", weights_only=False)\n    df = pd.read_csv(args.data)\n    features = df.drop(columns=config["dataset"]["excludedColumns"], errors="ignore")\n    preprocessor = joblib.load("artifacts/preprocessor.joblib")\n    transformed = torch.tensor(preprocessor.transform(features), dtype=torch.float32)\n    classes = payload["classes"]\n    model = MLP(payload["input_features"], len(classes))\n    model.load_state_dict(payload["state_dict"])\n    model.eval()\n    with torch.no_grad():\n        logits = model(transformed)\n        probabilities = torch.sigmoid(logits).reshape(-1, 1) if len(classes) == 2 else torch.softmax(logits, dim=1)\n    predictions = [classes[index] for index in (probabilities.argmax(dim=1).tolist())]\n    output = df.copy()\n    output["prediction"] = predictions\n    output.to_csv("predictions.csv", index=False)\n\nif __name__ == "__main__":\n    main()\n`;
+  return predictScriptHardened();
 }
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -276,7 +318,7 @@ def main():
     parser = argparse.ArgumentParser(description="Run inference with a trained EpochDraft project.")
     parser.add_argument("--data", required=True)
     args = parser.parse_args()
-    config = json.loads(Path("config.json").read_text())
+    config = json.load(open("config.json", encoding="utf-8"))
     payload = torch.load("artifacts/best_model.pt", map_location="cpu")
     df = pd.read_csv(args.data)
     drop_columns = [config["dataset"]["targetColumn"], *config["dataset"]["excludedColumns"]]

@@ -1,6 +1,6 @@
 # Milestone 2 — production hardening and verification
 
-Status: implementation complete; release sign-off is blocked by two environment gates.
+Status: implementation complete; release sign-off is pending the browser regression gate and explicit deployment approval.
 
 ## Scope completed in this pass
 
@@ -17,8 +17,8 @@ Status: implementation complete; release sign-off is blocked by two environment 
 | --- | --- | --- |
 | TypeScript typecheck | PASS | `npm run typecheck` / production build |
 | ESLint | PASS | `npm run lint` |
-| Existing unit suite | PASS | `npm test -- --run` — 1 file, 6 tests |
-| Generated Python runtime | BLOCKED | The sandbox first blocked PyPI DNS. An escalated binary matrix run reached the generated train/evaluate/predict assertions but failed only during Windows temp cleanup; later reruns timed out or hung before a clean exit, including the multiclass-inclusive run. No Python PASS is claimed. |
+| Existing unit suite | PASS | `npm test -- --run` — 2 files, 11 tests |
+| Generated Python runtime | PASS | `npm run verify:python` — 1 test passed in 794.73s; all 16 optimizer × scheduler combinations and the multiclass smoke case trained, evaluated, predicted, and satisfied the assertions in an isolated environment. |
 | Browser layout regression | BLOCKED | Playwright Chromium was installed, but `npm run test:e2e` hung before emitting a test result in the managed Windows runner. Manual Chrome production-preview verification passed. |
 | Production dependency audit | PASS | `npm audit --omit=dev` reports 0 vulnerabilities after the Zod upgrade and DOMPurify override |
 | Development dependency audit | WARNING | `npm audit` still reports dev-tool advisories requiring breaking upgrades; these are not shipped in the static runtime |
@@ -38,7 +38,6 @@ No Impeccable CLI command is claimed as executed.
 
 ## Remaining release blockers
 
-- Re-run the isolated Python matrix in a stable Python 3.11 CI/host environment and record a clean exit, including the multiclass case.
 - Re-run the Playwright suite in a stable browser runner and record the viewport artifacts.
 - Complete keyboard-only and screen-reader passes before public release.
 - Obtain explicit approval before any Cloudflare Pages preview/deployment action.

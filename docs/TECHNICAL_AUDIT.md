@@ -17,7 +17,7 @@
 | Secrets | PASS | No secrets or credentials in source/config |
 | External calls | PASS | No runtime network/API calls; local CSV stays in memory |
 | Dependency audit | PASS / WARNING | `npm audit --omit=dev` reports 0 vulnerabilities after patching Zod and overriding Monaco’s DOMPurify to 3.5.3; `npm audit` still reports development-tool advisories requiring breaking upgrades |
-| Python runtime | BLOCKED | The isolated smoke harness has no clean exit in this managed Windows environment; see the milestone ledger |
+| Python runtime | PASS | `npm run verify:python` passed the 16 optimizer × scheduler matrix plus the multiclass smoke case in an isolated environment |
 | Cloudflare preview | NOT EXECUTED | Requires user approval; no deployment was attempted |
 
 The repository is still on `feature/production-hardening`. No commit, push, or deployment was made.

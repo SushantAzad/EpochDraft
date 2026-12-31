@@ -42,10 +42,10 @@ Status: in progress; frontend stabilization is complete, release gates are being
 Verification:
 
 - `npm run lint` passes.
-- `npm test -- --run` passes: 1 file, 6 tests.
+- `npm test -- --run` passes: 2 files, 11 tests.
 - `npm run build` passes with Vite production output.
 - `npm audit --omit=dev` reports 0 production vulnerabilities after the Zod upgrade and DOMPurify override.
-- `npm run verify:python` is BLOCKED in this managed Windows environment: one escalated binary run reached its assertions but failed cleanup, and later multiclass-inclusive reruns did not produce a clean exit.
+- `npm run verify:python` passes: 1 test in 794.73s; all 16 optimizer × scheduler combinations and the multiclass smoke case executed successfully.
 - `npm run test:e2e` is BLOCKED in the managed runner after Chromium installation because the Playwright process hangs before reporting a result; manual Chrome verification passed.
 - Chrome production-preview inspection after a fresh bundle reload verified separated RMSprop and StepLR controls at the actual rendered viewport.
 - Chrome inspection via host-level Vite preview verified Dataset, Preprocessing, Model Studio, Code Preview, Export, dark mode, and ZIP export interaction.
@@ -57,4 +57,4 @@ Known limits:
 - The first implemented registry model is tabular PyTorch MLP only.
 - The app keeps the current dataset in memory and does not persist it across reloads.
 - Cloudflare Pages preview/deployment has not been run because deployment requires explicit user approval.
-- The application is not release-signed-off while the Python runtime and automated browser gates remain blocked.
+- The application is not release-signed-off while the automated browser gate remains blocked and deployment approval is outstanding.
