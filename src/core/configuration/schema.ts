@@ -15,7 +15,7 @@ export const ProjectConfigSchema = z.object({
     headers: z.array(z.string().min(1)).max(100),
     targetColumn: z.string().min(1),
     excludedColumns: z.array(z.string()),
-    featureTypeOverrides: z.record(z.enum(['number', 'categorical', 'boolean', 'datetime', 'unknown'])),
+    featureTypeOverrides: z.record(z.string(), z.enum(['number', 'categorical', 'boolean', 'datetime', 'unknown'])),
     task: z.enum(['binary_classification', 'multiclass_classification']),
     positiveClass: z.string().nullable(),
   }),

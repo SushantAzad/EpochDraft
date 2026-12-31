@@ -29,9 +29,7 @@ Users work at a desk on a desktop browser, often with several experiments in fli
 ## Capabilities and Constraints
 
 - Milestone 1: local CSV parsing, schema profiling, target selection, class distribution, limits, warnings, and explicit exclusion controls.
-- Milestone 2: preprocessing and split configuration with deterministic recommendations and training-only fit semantics.
-- Milestone 3: an implemented PyTorch MLP registry with architecture, optimizer, scheduler, and training controls.
-- Milestone 4: deterministic Python project generation with `train.py`, real held-out evaluation, prediction, notebook, tests, and ZIP export.
+- Milestone 2: preprocessing and split configuration, an implemented PyTorch MLP registry, deterministic Python generation, held-out evaluation, prediction, notebook, tests, ZIP export, layout hardening, and release verification.
 - All interactions are local to the browser; there is no backend, authentication, persistence, or live telemetry.
 - Bundled customer churn data is synthetic and labeled as such; imported CSV content is kept in memory only.
 - The app must remain deployable as a static Cloudflare Pages site.
