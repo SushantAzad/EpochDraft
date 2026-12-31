@@ -1,0 +1,21 @@
+export const SAMPLE_DATASET = `customer_id,tenure_months,monthly_charges,contract,support_tickets,paperless_billing,churn
+C-1001,3,79.2,month-to-month,4,yes,yes
+C-1002,24,54.1,one-year,1,no,no
+C-1003,8,91.4,month-to-month,3,yes,yes
+C-1004,46,42.8,two-year,0,no,no
+C-1005,11,68.9,month-to-month,2,yes,no
+C-1006,6,88.5,month-to-month,5,yes,yes
+C-1007,38,49.2,one-year,1,no,no
+C-1008,17,73.6,one-year,2,yes,no
+C-1009,2,104.8,month-to-month,6,yes,yes
+C-1010,52,39.4,two-year,0,no,no
+C-1011,29,61.3,one-year,1,no,no
+C-1012,5,95.7,month-to-month,4,yes,yes
+C-1013,19,70.4,month-to-month,2,yes,no
+C-1014,41,44.6,two-year,0,no,no
+C-1015,9,86.1,month-to-month,3,yes,yes
+C-1016,33,58.9,one-year,1,no,no
+C-1017,13,76.8,month-to-month,2,yes,no
+C-1018,4,101.2,month-to-month,5,yes,yes
+C-1019,22,64.5,one-year,1,no,no
+C-1020,48,40.8,two-year,0,no,no`;
