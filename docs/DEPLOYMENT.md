@@ -19,12 +19,15 @@ No secrets or paid services are required. The generated Python projects are down
 ```bash
 npm install
 npm run lint
+npm run typecheck
 npm test -- --run
 npm run build
 npm run preview
 ```
 
 The preview command serves the production build locally. The app does not depend on a server-side route, API endpoint, or database.
+
+Before a production release, also run `npm run test:e2e` and `npm run verify:python`. The generated Python smoke test needs a Python 3.11-compatible interpreter and network access to install its declared dependencies. CI runs both the frontend and generated-project gates. No Pages preview or deployment is performed by this repository workflow without explicit approval.
 
 ## Headers
 
